@@ -51,11 +51,22 @@ The features span the same space either way.
 
 ## 3. Implementation
 
-Create a **new notebook `sh_siren.ipynb`** by copying `starter.ipynb`, so the
-baseline stays reproducible. First commit the current uncommitted changes to
-`starter.ipynb`, so the run can be tied to a commit. Cells to change: `Config`
-(cell 3), data loading (cell 5), model (cell 7), training (cell 9). Export,
-scoring and submission cells stay as they are.
+**Do not edit `starter.ipynb`.** Make a new copy of it named with the model as a
+suffix, and do all of this task's work and the training run in that copy:
+
+```sh
+cp starter.ipynb starter_sh_siren.ipynb
+```
+
+This keeps the baseline reproducible and gives each model its own notebook
+(later tasks follow the same pattern: `starter_<model>.ipynb`). Make sure the
+working tree is clean (commit any pending changes) before the run, so it can be
+tied to a commit.
+
+In `starter_sh_siren.ipynb`, change: `Config` (cell 3), data loading (cell 5),
+model (cell 7), training (cell 9). Export, scoring and submission cells stay as
+they are. Then run the whole notebook top to bottom in that copy, so its saved
+outputs (curves, map, scores table) are the record of this run.
 
 ### 3.1 Spherical harmonics encoder (stable, vectorized over `m`, ONNX-friendly)
 
@@ -215,7 +226,7 @@ a tiny `IterableDataset` that yields slices, or a manual training loop inside th
    names match the contract (`coords` → `logits`, `[batch, 11]`).
 5. Record the wall-clock training time and peak GPU memory.
 6. Submit as `sh40-siren512x3-ls0.1-15k` only if local test accuracy is above
-   0.640. Log the git commit hash in the notebook's `description`.
+   0.640. Log the git commit hash in the `description` in `starter_sh_siren.ipynb`.
 
 ### Success criteria
 - **Minimum:** test accuracy > 0.690 (beats 1-NN). Train accuracy should now be
