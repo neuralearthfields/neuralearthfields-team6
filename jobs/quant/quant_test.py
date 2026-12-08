@@ -12,6 +12,8 @@ dev = torch.device("cuda")
 m = GridSHMLP(11, sh_L=16, hidden=256, layers=2, levels=12, features=fe, coarsest_deg=2.0,
               finest_deg=0.03, log2_table=lt).to(dev)
 sd = torch.load(ckpt, map_location=dev)
+if "state_dict" in sd: sd = sd["state_dict"]
+sd = {k.removeprefix("network."): v for k, v in sd.items()}
 m.load_state_dict(sd)
 m.eval()
 import numpy as np
@@ -43,3 +45,10 @@ for bits in (8, 6):
         s = torch.quantile(seg.abs().float()[torch.randperm(len(seg), device=dev)[:1_000_000]], 0.9999, dim=0, keepdim=True) / q
         out[a:b] = torch.round(seg / s).clamp(-q, q) * s
     m.grid.table.data = out; print(f"int{bits} per-level p99.99 E", E(), flush=True)
+# int8 with one scale per feature column for the whole table (plain per-axis DequantizeLinear)
+for pct in (1.0, 0.99999, 0.9999):
+    q = 127
+    samp = T.abs()[torch.randperm(len(T), device=dev)[:2_000_000]]
+    s = (samp.amax(0, keepdim=True) if pct == 1.0 else torch.quantile(samp, pct, dim=0, keepdim=True)) / q
+    m.grid.table.data = torch.round(T / s).clamp(-q, q) * s
+    print(f"int8 per-column q{pct} E", E(), flush=True)
