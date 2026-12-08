@@ -1,11 +1,49 @@
 # Task 06: Regional class-probability features + decision tree as a final decision step
 
-**Status:** ready to implement (after Task 05's split exists)
+**Status:** ready to implement (Task 05's splits exist in `data/splits/`)
 **Track:** 2 (Overparameterized Interpolator). Track 1 not considered.
+**Notebooks:** `regional_stacking.ipynb` (experiment, no submission) and, only if GO,
+`starter_regional_stacking.ipynb` (a copy of `starter.ipynb`, builds and submits the final
+model). Helper code in `regional_stacking.py`.
 **Goal:** Test whether a final decision step improves test accuracy. The step is a
 decision tree, or boosted trees, that sees the base model's class probabilities plus
 *regional* information: how likely each class is in the area and whether it occurs nearby
 at all. The answer is GO or NO-GO, following §6.
+
+## Changes from the baseline
+
+The baseline is the best Track 2 model so far, used unchanged as the base model (§3.1).
+Changed values are in **bold**.
+
+| Setting | Base model alone | **Task 06** |
+|---|---|---|
+| Pipeline | `coords` → base network → logits | **`coords` → base network + regional-prior network → decision layer (bias / tree) → logits** |
+| New network | – | **regional prior: SH(16) → MLP 256 × 2 → 11 frequency + 11 presence outputs (§3.2)** |
+| Decision layer | argmax | **M1 per-class bias, M2–M4 trees on base outputs (+ prior) (§4)** |
+| Model selection | local test (2,655 points, ±0.9 pp) | **2 × 50k stacking halves of Task 05's validation split (±0.15 pp); local test only as a harm check** |
+| Lookup features (kNN votes, class distances) | – | **diagnostic only (M5, M6), never in the ONNX file** |
+| ONNX contract | `coords` → `logits` `[batch, 11]` | same; **the tree is inside the file, standard ops only (§5)** |
+| Notebook / output / prefix | the base model's starter copy | **`regional_stacking.ipynb` (experiment); if GO `starter_regional_stacking.ipynb`, `outputs/regional_stacking/`, checkpoint prefix `stack_`** |
+| Submit | – | **only if GO and the local test accuracy beats the best Track 2 submission so far (§6)** |
+
+## CLAUDE.md rules for this task
+
+- **No lookup tables in anything submitted.** Set X (kNN votes, distance to the nearest
+  point of each class, class fractions within a radius) is computed from stored training
+  labels, so it only goes into the diagnostics M5/M6. It is never exported. The ball-query
+  targets for the regional-prior network (§3.2) are training targets only; the network
+  learns them as a smooth SH function and stores no points.
+- **The trees are learned functions of model outputs**, not stored points: keep
+  `min_samples_leaf ≥ 50`, so no leaf can single out individual training points by location.
+- **The experiment notebook builds no submission.** If the decision is GO, the final model is
+  built in `starter_regional_stacking.ipynb`, a copy of `starter.ipynb` where only the Config,
+  Model, Training and Export cells and the model name in the score tables change. It opens
+  with a "Changes from the starter" table and sets `cfg.output = Path("outputs/regional_stacking")`,
+  `submission_name = "starter-regional-stacking"` and the git commit in `description`
+  (commit the notebook first). Submit by running it top to bottom with nbconvert.
+- **Time the ONNX file before submitting:** `session.run` on all 5,504,940 training points
+  with `intra_op_num_threads=2` must take only a few minutes. A tree converted to tensor ops
+  can be slow; if it is too slow, use fewer or shallower trees, or ship M1.
 
 ## 1. Why, and what can go wrong
 
@@ -38,8 +76,9 @@ Hard pitfalls, which the design below avoids:
 
 ## 2. Data and splits
 
-Use Task 05's recommended split. If Task 05 isn't done or said NO-GO, use the random 2%
-holdout **R** from `val_split.random_holdout`. Hold-out points at test-like distances are
+Use Task 05's recommended split (its decision paragraph in `val_scheme.ipynb`; the split
+files are in `data/splits/`, loaded with `val_split.load_or_build()`). If Task 05 said NO-GO,
+use the random 2% holdout **R**. Hold-out points at test-like distances are
 exactly what the decision layer must be trained on.
 
 | Set | Contents | Used for |
@@ -58,8 +97,10 @@ big gap between stack-B and test as a warning.
 
 ### 3.1 Base model outputs (set B)
 
-Base model: the best Track 2 model available (Task 02 grid, otherwise Task 01 SH-SIREN;
-state which). From its softmax on each point:
+Base model: the Track 2 model with the best local test accuracy so far. Today that is
+SH(40) + SIREN (Task 01, `starter_sh_siren.ipynb`, 0.736); the Task 02 grid model scored
+0.677 and is not the base. Train it twice with its own config: on fold-train (for stacking)
+and on full train (for the final model). State which model and checkpoints were used. From its softmax on each point:
 - the 11 class probabilities
 - max probability, margin (top-1 minus top-2), entropy
 - `sin(lat)`, `cos(lat)·cos(lon)`, `cos(lat)·sin(lon)` (location itself, for regional rules)
@@ -132,12 +173,16 @@ decision layer, still `coords` → `logits` `[batch, 11]`.
   1. `skl2onnx` → `ai.onnx.ml` `TreeEnsembleClassifier`. This needs the evaluation runtime to
      support the `ai.onnx.ml` domain.
   2. Convert the tree to standard tensor ops with Microsoft Hummingbird (GEMM strategy), so
-     no `ai.onnx.ml` ops are needed. Prefer this if unsure.
+     no `ai.onnx.ml` ops are needed. **Use this route** unless the organisers confirm
+     `ai.onnx.ml` support. Add `hummingbird-ml` with `uv add` (and `skl2onnx` only if
+     route 1 is confirmed).
 - The tree outputs probabilities. Emit `logits = log(p + 1e-6)` so argmax is unchanged.
 - Merge the graphs with `onnx.compose` or export one PyTorch wrapper. Verify that argmax
   agreement between the ONNX file and the Python pipeline (base → features → tree) is
   ≥ 99.99% on 100k points, and that input/output names match the contract.
 - Recompute features exactly as in training, including the order of the 11 classes.
+- Time `session.run` on all 5,504,940 training points with `intra_op_num_threads=2`
+  (CLAUDE.md); it must stay at a few minutes.
 
 Final model: retrain the base and regional-prior networks on the **full** training set, keep
 the decision layer fitted on stack-A ∪ stack-B (refit on all 100k with the chosen settings),
@@ -151,8 +196,13 @@ Gains are measured on stack-B (2-fold mean, ~100k points, SE ≈ 0.15 pp).
 - It beats M0 by **≥ 0.5 pp** on the stacking evaluation (≈ 3 SE).
 - Its local-test accuracy is not below M0's by more than 1 pp (no visible harm; the test set
   can't confirm a gain this small).
-- The ONNX file passes §5's agreement and contract checks, using only ops the evaluation
-  runtime supports.
+- The ONNX file passes §5's agreement, contract and timing checks, using only ops the
+  evaluation runtime supports.
+
+**Submit** (CLAUDE.md rule 7) only if GO **and** the final model's local test accuracy beats
+the best Track 2 submission so far (CLAUDE.md's table). Otherwise set `submit = False` and
+record the result. The 0.5 pp gain needed for GO is below the test noise, so a GO model can
+fail this check by chance; report that case instead of submitting.
 
 Prefer the simplest layer within 0.2 pp of the best (M1 < M2 < M3 < M4).
 
@@ -161,16 +211,18 @@ M0 by < 0.5 pp: then regional information doesn't help even in the best case.
 
 ## 7. Deliverables
 
-1. Notebook `regional_stacking.ipynb`, with the base and prior checkpoints (prefix
-   `stack_`; split name, `L`, radii and heads in the `settings` string).
+1. Notebook `regional_stacking.ipynb` (experiment), with the base and prior checkpoints
+   (prefix `stack_`; split name, `L`, radii and heads in the `settings` string), and helper
+   code in `regional_stacking.py`.
 2. Presence-head AP per class (§3.2).
 3. Results table: M0–M6 accuracy on stack-B (fold mean ± SE) and per-class recall changes
    vs M0 for the best deployable layer and for M5.
 4. For the best tree: feature importances and the top 3 levels of the tree printed, so the
    learned "regional rules" can be read and sanity-checked (e.g. "no mangroves where
    presence < 0.05").
-5. If GO: the final ONNX file, agreement check, local-test accuracy, and the runtime route
-   used (`ai.onnx.ml` or Hummingbird).
+5. If GO: `starter_regional_stacking.ipynb` run top to bottom, with the agreement check,
+   the 5.5M-point timing, the local-test accuracy, the runtime route used, and the server
+   score if submitted (add a row to CLAUDE.md's submissions table).
 6. A decision paragraph (GO / NO-GO, which criterion decided it).
 
 ## 8. Not in this task
