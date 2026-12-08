@@ -224,6 +224,15 @@ Start the submitting run by 09:20 at the latest; the upload must be done by 09:5
 (`SUBMIT=1`, name `starter-grid-small-<run id>`). The long run uploads at its end too
 (`starter-grid-small-<run id>-long`), around 09:10.
 
+**If an upload fails at the end of a run** (the model is trained and saved, only the submission
+failed): `jobs/task04/resubmit.sh <run id>` (e.g. `t18f2-long`). It runs the notebook top to bottom
+with `RESUBMIT=<run id>` as a short GPU job (~10 min): the run's settings come from
+`outputs/grid_small/<run id>/run_env.json`, so it loads that run's checkpoint (or its best-E
+snapshot if training never finished) and **never retrains** (it stops with an error if no checkpoint
+exists). It re-scores the ONNX file and uploads. A name already on the server is not uploaded
+twice; a `FAILED` one is retried as `<name>-r2`, `-r3`, ... `--here` runs it in the current shell
+instead of as a job.
+
 If the long run crashed or ended worse than the best sweep run, nothing new needs uploading: the best
 sweep run is already submitted. A separate submitting run is only needed if the long run's upload
 failed: put its settings as the Config defaults, commit, then run (it loads the checkpoint by hash):
