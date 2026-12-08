@@ -320,6 +320,101 @@ def train_prior_fold():
     print(json.dumps({"ckpt": str(ckpt), "seconds": time.time() - t0}))
 
 
+
+
+# ------------------------------------------------------------------------------------------
+# Decision layers (CPU): M0-M6 on stack-A / stack-B, 2-fold
+# ------------------------------------------------------------------------------------------
+B_NAMES = [f"p_{c}" for c in range(NUM_CLASSES)] + ["pmax", "margin", "entropy", "sin_lat", "x", "y"]
+P_NAMES = [f"freq_{c}" for c in range(NUM_CLASSES)] + [f"pres_{c}" for c in range(NUM_CLASSES)]
+
+
+def base_features(probs, lon, lat):
+    """Set B: 11 probabilities, max, margin, entropy, location on the unit sphere."""
+    srt = np.sort(probs, 1)
+    ent = -(probs * np.log(probs + 1e-12)).sum(1)
+    xyz = vs.unit_vectors(lon, lat)
+    return np.column_stack([probs, srt[:, -1], srt[:, -1] - srt[:, -2], ent, xyz[:, 2], xyz[:, 0], xyz[:, 1]]).astype("float32")
+
+
+def fit_bias(logp, y, grid=np.linspace(-3, 3, 61), rounds=3):
+    """M1: per-class additive bias on log-probabilities, coordinate search for accuracy."""
+    b = np.zeros(NUM_CLASSES)
+    for _ in range(rounds):
+        for c in range(NUM_CLASSES):
+            best = (-1, 0.0)
+            for v in grid:
+                b[c] = v
+                acc = ((logp + b).argmax(1) == y).mean()
+                if acc > best[0] + 1e-12:
+                    best = (acc, v)
+            b[c] = best[1]
+    return b
+
+
+def fit_tree(X, y, seed=0):
+    """M2/M3: DecisionTreeClassifier, settings picked on an inner 20% split of the fitting half."""
+    from sklearn.tree import DecisionTreeClassifier
+    rng = np.random.default_rng(seed)
+    inner = rng.random(len(y)) < 0.2
+    best = None
+    for d in (4, 6, 8, 12):
+        for leaf in (50, 200, 1000):
+            m = DecisionTreeClassifier(max_depth=d, min_samples_leaf=leaf, random_state=seed).fit(X[~inner], y[~inner])
+            acc = (m.predict(X[inner]) == y[inner]).mean()
+            if best is None or acc > best[0]:
+                best = (acc, d, leaf)
+    _, d, leaf = best
+    return DecisionTreeClassifier(max_depth=d, min_samples_leaf=leaf, random_state=seed).fit(X, y), {"max_depth": d, "min_samples_leaf": leaf}
+
+
+def fit_hgb(X, y, seed=0):
+    """M4-M6: gradient-boosted trees, <= 300 iterations, depth <= 6, early stopping on an inner 10%."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    m = HistGradientBoostingClassifier(max_iter=300, max_depth=6, learning_rate=0.1, min_samples_leaf=50,
+                                       early_stopping=True, validation_fraction=0.1, n_iter_no_change=20,
+                                       random_state=seed)
+    m.fit(X, y)
+    return m, {"n_iter": int(m.n_iter_)}
+
+
+def evaluate(feats, y, halves, test_feats=None, test_y=None):
+    """feats: dict B/P/X -> [n_stack, d]; halves: (idxA, idxB) positions into the stack arrays.
+
+    Returns per-layer correctness on all 100k (each half predicted by the layer fitted on the
+    other half), chosen settings, fitted models of the A->B fold, and optional test accuracy of
+    layers refitted on all stack points.
+    """
+    probs = feats["B"][:, :NUM_CLASSES]
+    logp = np.log(probs + 1e-12)
+    sets = {"M2": ["B"], "M3": ["B", "P"], "M4": ["B", "P"], "M5": ["B", "P", "X"], "M6": ["B", "X"]}
+    correct = {m: np.zeros(len(y), bool) for m in ["M0", "M1", *sets]}
+    info = {m: [] for m in correct}
+    models = {}
+    correct["M0"] = probs.argmax(1) == y
+    for fit_idx, ev_idx in (halves, halves[::-1]):
+        b = fit_bias(logp[fit_idx], y[fit_idx])
+        correct["M1"][ev_idx] = (logp[ev_idx] + b).argmax(1) == y[ev_idx]
+        info["M1"].append(np.round(b, 2).tolist())
+        for m, keys in sets.items():
+            X = np.concatenate([feats[k] for k in keys], 1)
+            model, s = (fit_tree if m in ("M2", "M3") else fit_hgb)(X[fit_idx], y[fit_idx])
+            correct[m][ev_idx] = model.predict(X[ev_idx]) == y[ev_idx]
+            info[m].append(s)
+            models.setdefault(m, model)
+    test = None
+    if test_feats is not None:
+        test = {"M0": float((test_feats["B"][:, :NUM_CLASSES].argmax(1) == test_y).mean())}
+        b = fit_bias(logp, y)
+        test["M1"] = float(((np.log(test_feats["B"][:, :NUM_CLASSES] + 1e-12) + b).argmax(1) == test_y).mean())
+        for m, keys in sets.items():
+            X = np.concatenate([feats[k] for k in keys], 1)
+            Xt = np.concatenate([test_feats[k] for k in keys], 1)
+            model, _ = (fit_tree if m in ("M2", "M3") else fit_hgb)(X, y)
+            test[m] = float((model.predict(Xt) == test_y).mean())
+    return correct, info, models, test
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     {"base_fold": train_base_fold, "prior_fold": train_prior_fold}[sys.argv[1]]()
