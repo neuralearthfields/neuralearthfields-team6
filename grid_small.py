@@ -476,6 +476,43 @@ def fp16_grid_table(src, dst):
     return name
 
 
+def int8_grid_table(src, dst, mlp_fp16=False):
+    """Copy of `src` with the grid table (largest initializer) stored as int8 with one absmax scale
+    per feature column, restored to fp32 by DequantizeLinear(axis=1) at load time. The probe
+    jobs/quant/quant_test.py found E unchanged (0 -> 0) for the t20f2-long snapshot.
+    mlp_fp16: also store the other 2-D fp32 weights as fp16 + Cast. Returns the table's name."""
+    model = onnx.load(src)
+    graph = model.graph
+    table = max(graph.initializer, key=lambda t: math.prod(t.dims))
+    assert table.data_type == onnx.TensorProto.FLOAT, table.data_type
+    values = numpy_helper.to_array(table).astype(np.float32)
+    scale = (np.abs(values).max(0) / 127).astype(np.float32)
+    scale[scale == 0] = 1.0
+    q = np.clip(np.round(values / scale), -127, 127).astype(np.int8)
+    name = table.name
+    graph.initializer.remove(table)
+    graph.initializer.extend([
+        numpy_helper.from_array(q, name=f"{name}__int8"),
+        numpy_helper.from_array(scale, name=f"{name}__scale"),
+        numpy_helper.from_array(np.zeros(len(scale), np.int8), name=f"{name}__zero"),
+    ])
+    nodes = [helper.make_node("DequantizeLinear", [f"{name}__int8", f"{name}__scale", f"{name}__zero"],
+                              [name], axis=1, name=f"{name}__dequant")]
+    if mlp_fp16:
+        for t in list(graph.initializer):
+            if t.data_type == onnx.TensorProto.FLOAT and len(t.dims) == 2 and math.prod(t.dims) >= 1024:
+                v = numpy_helper.to_array(t).astype(np.float16)
+                graph.initializer.remove(t)
+                graph.initializer.append(numpy_helper.from_array(v, name=f"{t.name}__fp16"))
+                nodes.append(helper.make_node("Cast", [f"{t.name}__fp16"], [t.name],
+                                              to=onnx.TensorProto.FLOAT, name=f"{t.name}__cast"))
+    for n in reversed(nodes):
+        graph.node.insert(0, n)
+    onnx.checker.check_model(model)
+    onnx.save(model, dst)
+    return name
+
+
 def onnx_predict(path, coords, threads=2, chunk=2**16):
     """argmax of the ONNX model on every row of `coords` (numpy float32 [N, 2]) and the time it took
     (onnxruntime on the CPU with `threads` intra-op threads, like the server's check)."""
