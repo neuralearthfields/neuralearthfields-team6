@@ -14,8 +14,9 @@ m = GridSHMLP(11, sh_L=16, hidden=256, layers=2, levels=12, features=fe, coarses
 sd = torch.load(ckpt, map_location=dev)
 m.load_state_dict(sd)
 m.eval()
-xy, _, y = read("data/worldcover_train.parquet")
-xy, y = torch.as_tensor(xy).float(), torch.as_tensor(y).long()
+import numpy as np
+lon, lat, y = read("data/worldcover_train.parquet")
+xy = torch.from_numpy(np.column_stack((lon, lat)).astype("float32")); y = torch.as_tensor(y).long()
 
 @torch.inference_mode()
 def E():
