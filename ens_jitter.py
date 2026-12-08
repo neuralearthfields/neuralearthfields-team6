@@ -13,6 +13,8 @@ GPU usage (sweep on split R, no export, no submission):
 import hashlib
 import json
 import math
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,7 +25,7 @@ import torch.nn.functional as F
 from torch import nn
 
 import val_split as vs
-from grid_small import GridSHMLP
+from grid_small import GridSHMLP, WandbLog
 from regional_stacking import BASE, read, sh_siren, warmup_cosine
 
 NUM_CLASSES = 11
@@ -31,6 +33,7 @@ KM_PER_DEG = math.pi * vs.EARTH_KM / 180
 OUT = Path("outputs/ens_jitter")
 CKPT = Path("checkpoints")
 TTA_RADII = (0.0, 1.0, 2.0, 3.0)  # km, evaluated for every sweep run
+LOG_EVERY, EVAL_EVERY = 50, 500  # steps: W&B train metrics / validation
 
 # Task 05's grid config (val_neural.py CFG), finest_deg 0.24 = Task 05's best.
 GRID = dict(levels=12, features=2, coarsest_deg=2.0, finest_deg=0.24, log2_table=22, sh_L=16,
@@ -139,8 +142,28 @@ def checkpoint(arch, model, sigma_km, seed, data_tag):
     return CKPT / f"ensjit_{arch}_{hashlib.sha1(settings.encode()).hexdigest()[:8]}.pt"
 
 
-def train(arch, xy, y, sigma_km, seed, data_tag, device, finest_deg=None, log=print):
-    """Train one member on (xy, y) with jitter sigma_km; cached in checkpoints/ensjit_*.pt."""
+def wandb_run(name, group, job_type, config):
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return WandbLog(entity=os.environ.get("WANDB_ENTITY", "f-schi-university-of-m-nster"),
+                    project=os.environ.get("WANDB_PROJECT", "neural-earth-fields"),
+                    dir=str(OUT), group=group, name=name, job_type=job_type,
+                    config={**config, "commit": commit})
+
+
+@torch.inference_mode()
+def evaluate(model, xy, y, device, chunk=2**15):
+    """(plain cross-entropy, accuracy) of model on (xy, y)."""
+    was = model.training
+    model.eval()
+    logits = torch.cat([model(c.to(device)) for c in xy.split(chunk)])
+    yd = y.to(device)
+    model.train(was)
+    return float(F.cross_entropy(logits, yd)), float((logits.argmax(1) == yd).float().mean())
+
+
+def train(arch, xy, y, sigma_km, seed, data_tag, device, finest_deg=None, log=print, val=None, wb=None):
+    """Train one member on (xy, y) with jitter sigma_km; cached in checkpoints/ensjit_*.pt.
+    val = (coords, targets) is evaluated every EVAL_EVERY steps; wb = WandbLog or None."""
     torch.manual_seed(seed)
     model = build(arch, finest_deg).to(device)
     ckpt = checkpoint(arch, model, sigma_km, seed, data_tag)
@@ -153,18 +176,34 @@ def train(arch, xy, y, sigma_km, seed, data_tag, device, finest_deg=None, log=pr
     xy, y = xy.to(device), y.to(device)
     g = torch.Generator(device=device).manual_seed(seed)
     B, n, S, step, t0 = c["batch_size"], len(y), c["train_steps"], 0, time.time()
+    wb = wb or WandbLog(mode="disabled")
+    run_loss, run_correct, run_count = 0.0, 0, 0
     model.train()
     while step < S:
         order = torch.randperm(n, device=device, generator=g)
         for a in range(0, n - B + 1, B):
             i = order[a:a + B]
-            loss = F.cross_entropy(model(jitter(xy[i], sigma_km, g)), y[i],
-                                   label_smoothing=c["label_smoothing"])
+            logits = model(jitter(xy[i], sigma_km, g))
+            loss = F.cross_entropy(logits, y[i], label_smoothing=c["label_smoothing"])
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
             sched.step()
             step += 1
+            run_loss += loss.detach() * len(i)
+            run_correct += (logits.detach().argmax(1) == y[i]).sum()
+            run_count += len(i)
+            if step % LOG_EVERY == 0 or step == S:
+                metrics = {"train/loss": float(run_loss) / run_count, "train/acc": float(run_correct) / run_count,
+                           "lr": opt.param_groups[-1]["lr"], "epoch": step * B / n,
+                           "elapsed_s": time.time() - t0}
+                if step % EVAL_EVERY == 0 or step == S:
+                    if val is not None:
+                        metrics["val/loss"], metrics["val/acc"] = evaluate(model, *val, device)
+                    if device.type == "cuda":
+                        metrics["gpu_mem_gb"] = torch.cuda.max_memory_allocated(device) / 1e9
+                wb.log(metrics, step=step)
+                run_loss, run_correct, run_count = 0.0, 0, 0
             if step % 1000 == 0:
                 log(f"{arch} sigma {sigma_km} seed {seed}: step {step} loss {loss.item():.4f} "
                     f"{time.time() - t0:.0f}s")
@@ -198,7 +237,12 @@ def sweep(arch, sigma_km, seed, finest_deg=None):
     tr, va = s["train_idx"], s["val_idx"]
     if arch == "grid":
         finest_deg = finest_deg or GRID["finest_deg"]
-    model, ckpt, secs = train(arch, xy[tr], y[tr], sigma_km, seed, "R", dev, finest_deg)
+    name = run_name(arch, sigma_km, seed, finest_deg)
+    cfg = {**(GRID if arch == "grid" else SIREN), "arch": arch, "sigma_km": sigma_km, "seed": seed,
+           "finest_deg": finest_deg, "split": "R", "n_train": len(tr), "n_val": len(va)}
+    wb = wandb_run(name, "task07-sweep", "sweep", cfg)
+    model, ckpt, secs = train(arch, xy[tr], y[tr], sigma_km, seed, "R", dev, finest_deg,
+                              val=(xy[va], y[va]), wb=wb)
     out = {"arch": arch, "sigma_km": sigma_km, "seed": seed, "finest_deg": finest_deg,
            "train_seconds": round(secs, 1), "checkpoint": str(ckpt)}
     arrays = {}
@@ -210,9 +254,10 @@ def sweep(arch, sigma_km, seed, finest_deg=None):
         arrays[f"val_tta{r}"], arrays[f"test_tta{r}"] = pv.half().numpy(), pt.half().numpy()
     sub = tr[torch.randperm(len(tr), generator=torch.Generator().manual_seed(1))[:200_000]]
     out["train_acc_200k"] = float((probs(TTA(model).to(dev), xy[sub], dev).argmax(1) == y[sub]).float().mean())
+    wb.summary({k: v for k, v in out.items() if isinstance(v, (int, float))})
+    wb.finish()
     d = OUT / "sweep"
     d.mkdir(parents=True, exist_ok=True)
-    name = run_name(arch, sigma_km, seed, finest_deg)
     np.savez_compressed(d / f"{name}.npz", **arrays)
     (d / f"{name}.json").write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))

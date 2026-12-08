@@ -12,6 +12,7 @@
 #SBATCH --output=/home/msjoberg_ext/neuralearthfields-team6/logs/t07p-%j.log
 set -euo pipefail
 cd /home/msjoberg_ext/neuralearthfields-team6
+export PYTHONUNBUFFERED=1
 echo "commit $(git rev-parse HEAD); host $(hostname); $(date)"
 nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv
 tr ';' '\n' <<< "$1" | xargs -P "${2:-4}" -I{} bash -c \
