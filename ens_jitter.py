@@ -42,6 +42,36 @@ GRID = dict(levels=12, features=2, coarsest_deg=2.0, finest_deg=0.24, log2_table
             label_smoothing=0.1)
 SIREN = dict(BASE)  # starter_sh_siren.ipynb Config (sh_degree 40, 3 x 512, 15k steps, AdamW)
 SIREN.pop("seed")
+# Optional longer training (step sweep): EJ_GRID_STEPS / EJ_SIREN_STEPS. Changes the checkpoint hash.
+if os.environ.get("EJ_GRID_STEPS"):
+    GRID["train_steps"] = int(os.environ["EJ_GRID_STEPS"])
+    GRID["warmup"] = max(500, GRID["train_steps"] // 10)
+if os.environ.get("EJ_SIREN_STEPS"):
+    SIREN["train_steps"] = int(os.environ["EJ_SIREN_STEPS"])
+
+
+def fp16_tables(src, dst, min_values=1_000_000):
+    """Copy of ONNX file `src` with every fp32 initializer of >= min_values values (the grid
+    tables) stored as fp16 + a Cast back to fp32. Inputs/outputs and the value count are unchanged.
+    Returns the converted initializer names."""
+    import onnx
+    from onnx import helper, numpy_helper
+
+    model = onnx.load(src)
+    graph = model.graph
+    names = []
+    for t in list(graph.initializer):
+        if t.data_type != onnx.TensorProto.FLOAT or math.prod(t.dims) < min_values:
+            continue
+        values = numpy_helper.to_array(t).astype(np.float16)
+        graph.initializer.remove(t)
+        graph.initializer.append(numpy_helper.from_array(values, name=f"{t.name}__fp16"))
+        graph.node.insert(0, helper.make_node("Cast", [f"{t.name}__fp16"], [t.name],
+                                              to=onnx.TensorProto.FLOAT, name=f"{t.name}__cast"))
+        names.append(t.name)
+    onnx.checker.check_model(model)
+    onnx.save(model, dst)
+    return names
 
 
 # ------------------------------------------------------------------------------------------
