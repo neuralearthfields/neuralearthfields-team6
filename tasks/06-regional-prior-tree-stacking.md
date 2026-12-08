@@ -1,6 +1,6 @@
-# Task 05: Regional class-probability features + decision tree as a final decision step
+# Task 06: Regional class-probability features + decision tree as a final decision step
 
-**Status:** ready to implement (after Task 04's split exists)
+**Status:** ready to implement (after Task 05's split exists)
 **Track:** 2 (Overparameterized Interpolator). Track 1 not considered.
 **Goal:** Test whether a final decision step improves test accuracy. The step is a
 decision tree, or boosted trees, that sees the base model's class probabilities plus
@@ -38,7 +38,7 @@ Hard pitfalls, which the design below avoids:
 
 ## 2. Data and splits
 
-Use Task 04's recommended split. If Task 04 isn't done or said NO-GO, use the random 2%
+Use Task 05's recommended split. If Task 05 isn't done or said NO-GO, use the random 2%
 holdout **R** from `val_split.random_holdout`. Hold-out points at test-like distances are
 exactly what the decision layer must be trained on.
 
@@ -49,7 +49,7 @@ exactly what the decision layer must be trained on.
 | full train | all training points | retrain base + prior networks for the final model |
 | local test | 2,655 points | final sanity check only |
 
-If Task 04 chose the thinned split T, the fold models run at 2× spacing, so their
+If Task 05 chose the thinned split T, the fold models run at 2× spacing, so their
 probabilities are less confident than the full-data models'. That is a train/deploy shift
 for the tree. Report the local-test result of the final pipeline separately, and treat a
 big gap between stack-B and test as a warning.

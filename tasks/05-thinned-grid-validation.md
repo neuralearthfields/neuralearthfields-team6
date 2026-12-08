@@ -1,12 +1,43 @@
-# Task 04: Is thinned-grid validation worth it? (go / no-go experiment)
+# Task 05: Is thinned-grid validation worth it? (go / no-go experiment)
 
 **Status:** ready to implement
-**Track:** 2 (Overparameterized Interpolator), validation methodology. No submission.
+**Track:** 2 (Overparameterized Interpolator), validation methodology. **No submission.**
 **Goal:** Decide, with evidence, whether to tune Track 2 models on a **thinned-grid
 validation split** instead of the 2,655-point local test set. Thinned-grid validation means
 training on every other ring and every other point within each ring, then validating on the
 removed points. The answer is GO, NO-GO, or "use the simpler random holdout instead",
 following the decision rule in §5.
+**Notebook:** `val_scheme.ipynb` (an analysis notebook, not a model; see "CLAUDE.md rules"
+below), helper code in `val_split.py`.
+**Used by:** Task 06 (regional prior + tree stacking) takes its held-out split from here.
+
+## Changes from the baseline
+
+The baseline is the starter's evaluation: tune and compare on the 2,655-point local test set.
+Changed values are in **bold**.
+
+| Setting | Starter | **Task 05** |
+|---|---|---|
+| Model selection set | local test set, 2,655 points (±0.9 pp) | **compare three: local test, thinned split T, random 2% holdout R (100k validation points each, ±0.15 pp)** |
+| Training set for tuning runs | all 5,504,940 points | **T: even ring and even slot (≈ 1.4M); R: random 98%; Test: all** |
+| Distance settings (kNN bandwidth, `finest_deg`) | as tuned for 3.8 km spacing | **×2 on T (7.6 km spacing), ×1 on R and Test** |
+| Models | Wrap + MLP | **kNN panel as a local probe only (§3.4, never exported); Task 02 grid model for the neural check (§3.5)** |
+| New code | – | **`val_split.py` (ring/slot recovery, both splits), `val_scheme.ipynb`** |
+| Output dir / checkpoint prefix | `outputs/`, `wrap_mlp_` | **`outputs/valscheme/`, `valscheme_`** |
+| Submit | yes | **no (`submit = False`, no `submission.zip` is built)** |
+
+## CLAUDE.md rules for this task
+
+- **kNN is a measuring tool here, not a model.** The kNN panel in §3.4 runs only in
+  `val_scheme.ipynb` to compare validation schemes. It is never exported to ONNX, packed
+  or submitted. Nothing from this task is submitted.
+- **No starter copy needed for `val_scheme.ipynb`**: it builds no new model and submits
+  nothing. Load the data with the starter's `WorldCoverDataset` cell (copy it unchanged) so
+  the points and labels are the same as in every other notebook.
+- **The neural runs in §3.5 reuse an existing model** (the Task 02 grid model; import it
+  from `multigrid.ipynb`'s code or `grid_small.py`, say which). They are short tuning runs, not
+  submissions: no export, no Submit cell. If a model tuned with this protocol is submitted
+  later, that happens in its own `starter_<model>.ipynb` as CLAUDE.md requires.
 
 ## 1. Why
 
@@ -53,6 +84,9 @@ Ocean is removed, so `N` per ring can't be read off directly. Recover it:
    difference between sorted longitudes, set `N = round(360 / spacing)`, and take the ring's
    longitude offset from any point (`lon mod spacing`). Then
    `slot = round((lon − offset) · N / 360) mod N`.
+   Cross-check `N` against the equal-area rule (`N ≈ N_equator · cos(lat)`): a ring with
+   only a few land points can show a *multiple* of the true spacing as its most common gap.
+   Where the two disagree, use the `cos(lat)` value if it passes the assert below.
 3. **Assert the reconstruction:** for every training point, the longitude rebuilt from
    `(ring, slot, N, offset)` matches the stored longitude to < 1e-4°. Also assert that slots
    within a ring are unique. If any ring fails (e.g. a ring with very few land points),
@@ -105,6 +139,8 @@ kNN has no training cost and its main setting is a distance, so it tests both ra
 fidelity and the rescaling rule. Panel of configurations (distances are the **full-data**
 values; multiply by 2 for split T):
 
+`k` is a count, not a distance: it stays the same on T.
+
 | Family | Settings |
 |---|---|
 | Uniform vote | `k ∈ {1, 3, 5, 9, 15, 25, 50}` |
@@ -128,6 +164,12 @@ Measures:
 4. **Scale rule:** within the inverse-distance and Gaussian families, compare the best
    `ε` / `σ` on T, in T's own (×2) units, with the best on Test. A ratio of ≈ 2 means the
    halving rule holds. Report the ratio.
+   If T is run only at the ×2 values, the ratio can only come out as 2 (or a jump of a whole
+   grid step), so the test can't fail. Therefore run T for these two families on the
+   **union** of the ×1 and ×2 values (`ε ∈ {0.1, 0.2, 0.25, 0.5, 1, 2, 4}`,
+   `σ ∈ {0.5, 1, 2, 4, 8, 16}`), and find each split's best value by fitting a parabola to
+   accuracy vs `log ε` (`log σ`) through the best point and its two neighbours. Use these
+   extra T runs only for the ratio; ρ, pick and offset use the ×2 panel.
 5. **Offset:** T accuracy minus Test accuracy for each configuration (expected negative).
    Report its mean and spread. A roughly constant offset is fine; an offset that changes a
    lot between configurations is a warning sign.
@@ -148,14 +190,15 @@ Track 2 model exists if Task 02 isn't implemented, and say which):
   (score on Test). That's 8 runs in total; R is optional (4 more).
 - Report ranking agreement as in §3.4. Settings that differ by < 2 pp on Test are ties.
 
-Checkpoint hash: add the split name and `finest_deg` to the `settings` string. Filename
+Checkpoints go to `checkpoints/`, logs to `outputs/valscheme/`. Checkpoint hash: add the split name and `finest_deg` to the `settings` string. Filename
 prefix `valscheme_`.
 
 ## 4. Deliverables
 
 1. `val_split.py` with both split functions, plus the saved split indices
-   (`splits/thinned_seed0.pt`, `splits/random2pct_seed0.pt`) and the recovered
-   `ring` / `slot` / `N` arrays.
+   (`data/splits/thinned_seed0.pt`, `data/splits/random2pct_seed0.pt`; `data/` is
+   gitignored, the files are large) and the recovered `ring` / `slot` / `N` arrays
+   (`data/splits/ring_slot.pt`). `val_split.py` rebuilds them if missing.
 2. The geometry table and histogram (§3.3).
 3. The kNN results table (all ~25 configurations × Test / T / R), the ρ values with the noise
    ceiling, pick agreement, the scale ratio and the offset (§3.4), plus both plots.
@@ -176,8 +219,12 @@ prefix `valscheme_`.
 - Neural, if run: no pair of settings that differs by > 2 pp on Test is ranked the other way
   round on T.
 
-**USE-R (random holdout instead)** if R meets the fidelity and pick criteria at least as
-well as T. R is simpler: no rescaling, and 98% of the data stays in training.
+**USE-R (random holdout instead)** if R passes the fidelity and pick criteria, and
+either T fails a GO criterion or R's ρ is at least T's ρ and R's pick is at least as close
+as T's. R is simpler: no rescaling, and 98% of the data stays in training. R is not held to
+the geometry criterion (its held-out points are ≥ 1 spacing away by construction).
+
+Apply the rules in this order: USE-R if it holds, else GO if it holds, else NO-GO.
 
 **NO-GO** otherwise. Then keep the local test set for final checks only, tune with the
 larger of T/R anyway but treat results as indicative, and write down which criterion
