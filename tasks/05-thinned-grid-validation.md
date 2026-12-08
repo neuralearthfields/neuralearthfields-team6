@@ -1,6 +1,6 @@
 # Task 05: Is thinned-grid validation worth it? (go / no-go experiment)
 
-**Status:** ready to implement
+**Status:** done (2026-12-08). **Result: USE-R**: tune Track 2 on the random 2% holdout R. See the decision paragraph in `val_scheme.ipynb`.
 **Track:** 2 (Overparameterized Interpolator), validation methodology. **No submission.**
 **Goal:** Decide, with evidence, whether to tune Track 2 models on a **thinned-grid
 validation split** instead of the 2,655-point local test set. Thinned-grid validation means
