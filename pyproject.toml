@@ -16,6 +16,7 @@ dependencies = [
     "pyarrow>=26.0.1",
     "huggingface-hub>=2.5.0",
     "requests>=2.34.2",
+    "wandb>=0.31.3",
 ]
 
 [dependency-groups]
