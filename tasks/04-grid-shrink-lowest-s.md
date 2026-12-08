@@ -126,10 +126,10 @@ divided by 1e6, matching run 4.
 
 ### 2.4 Weights & Biases
 
-Add `wandb` with `uv add wandb` (the API key is already in `~/.netrc`). The helpers live in
+Add `wandb` with `uv add wandb` (the API key is already in `~/.netrc`; the account has no personal entity on the W&B server, so runs go to the team `f-schi-university-of-m-nster`). The helpers live in
 `grid_small.py`; the notebook only calls them.
 
-- `wandb.init(project="neuralearthfields-team6", group="task04", name=run_id, job_type="sweep"` or
+- `wandb.init(entity="f-schi-university-of-m-nster", project="neural-earth-fields", group="task04", name=run_id, job_type="sweep"` or
   `"submit"`, `config=` all Config fields + the checkpoint hash + the git commit`)`.
 - Every 100 steps: `train/loss`, `train/acc`, `lr`.
 - Every refresh: `E`, `best_E`, `best_E_step`, hard-set size.
