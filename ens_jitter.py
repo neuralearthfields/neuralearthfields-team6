@@ -253,7 +253,8 @@ def probs(module, xy, device, chunk=2**15):
 # ------------------------------------------------------------------------------------------
 def run_name(arch, sigma_km, seed, finest_deg):
     f = f"_f{finest_deg}" if arch == "grid" else ""
-    return f"{arch}{f}_s{sigma_km}_seed{seed}"
+    steps = os.environ.get("EJ_GRID_STEPS" if arch == "grid" else "EJ_SIREN_STEPS")
+    return f"{arch}{f}_s{sigma_km}{f'_n{steps}' if steps else ''}_seed{seed}"
 
 
 def sweep(arch, sigma_km, seed, finest_deg=None):
