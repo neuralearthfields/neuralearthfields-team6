@@ -1,8 +1,8 @@
 # Task 04: Shrink the run 4 grid model to the lowest S
 
 **Status:** ready to implement
-**Deadline: 2026-12-08 10:00 (CET), strict: the Hugging Face submission must be in by then.**
-Plan for 09:50 (10 min margin): all training stops by 09:00, the submitting run starts by 09:20.
+**Deadline: 2026-12-08 09:00 (CET), strict: the Hugging Face submission must be in by then.**
+Plan for 08:50 (10 min margin): all training stops by 08:00, the submitting run starts by 08:20.
 See §3.1 for the time plan.
 **Track:** 1 (Most Efficient Overfitter). **Goal: the lowest S the server reports** (`efficiency`
 in the Submit cell). Test accuracy is reported but not optimized.
@@ -27,12 +27,12 @@ values are in **bold**.
 | Kept weights | last step | **the step with the lowest E** (snapshot at each refresh, §2.2) |
 | E check | PyTorch on all points, ONNX on a 100k sample | **ONNX on all 5,504,940 points**; that E goes into S |
 | Weight storage in ONNX | fp32 | **fp32 and fp16 grid table both exported and scored; the lower S_MB is packed (§4; step 0 showed P is MB)** |
-| Steps | 20,000 | **20,000 in the sweep; then the config the sweep chose trains until 09:00 (§3.2)** |
-| Optimizer, LR, schedule, batch, seed | Adam 1e-2 / 1e-3, warmup + cosine to lr/50; 8,192; 0 | same in the sweep; **the long run's cosine runs over wall-clock time and ends at 09:00 (§3.2)** |
+| Steps | 20,000 | **20,000 in the sweep; then the config the sweep chose trains until 08:00 (§3.2)** |
+| Optimizer, LR, schedule, batch, seed | Adam 1e-2 / 1e-3, warmup + cosine to lr/50; 8,192; 0 | same in the sweep; **the long run's cosine runs over wall-clock time and ends at 08:00 (§3.2)** |
 | Output dir | `outputs/run4/` | **`outputs/grid_small/<run id>/`** |
 | Submit | by hand | **every sweep run submits at the end of its notebook run (`SUBMIT=1`); the long run is submitted at its end. User's decision for this task, in place of CLAUDE.md rule 7** |
 | Compute | one SLURM job, A40 | **every run (sweep, long run, submitting run) is its own SLURM job on its own A40 (`jobs/task04/*.sbatch`); nothing runs on the login node** |
-| Time limit | none | **wall-clock: training ends by 09:00, submission in by 09:50 (hard limit 10:00) (§3.1); `TRAIN_DEADLINE` stops a run early and keeps its best-E weights** |
+| Time limit | none | **wall-clock: training ends by 08:00, submission in by 08:50 (hard limit 09:00) (§3.1); `TRAIN_DEADLINE` stops a run early and keeps its best-E weights** |
 | Logging | print + `logs/*.log` | **Weights & Biases (`wandb`), one run per sweep run, group `task04` (§2.4); prints and logs stay** |
 
 ## 1. What S rewards now
@@ -109,7 +109,7 @@ load the best snapshot and save the checkpoint from it. Log `best_E` and the ste
 
 ### 2.2.1 Wall-clock deadline
 
-Read `TRAIN_DEADLINE` (ISO time, e.g. `2026-12-08T09:00`) from the environment in Config. In the
+Read `TRAIN_DEADLINE` (ISO time, e.g. `2026-12-08T08:00`) from the environment in Config. In the
 training loop, check the clock at each hard-example refresh: if the next 1,000 steps would end after
 the deadline, do a final refresh, load the best-E snapshot and stop. In the long run (§3.2) this is
 the normal end of training, not a safety stop. Log `stopped_early` and the last
@@ -162,7 +162,7 @@ A40** (`jobs/task04/sweep.sbatch`), so all five sweep runs start at the same tim
 
 ### 3.0 Launching (implemented)
 
-`jobs/task04/launch.sh [DEADLINE]` (default `2026-12-08T09:00`) refuses to run unless the notebook,
+`jobs/task04/launch.sh [DEADLINE]` (default `2026-12-08T08:00`) refuses to run unless the notebook,
 `grid_small.py` and `jobs/task04/` are committed. It then submits:
 
 - five sweep jobs (`mlgpu_short`, one A40 each, `SUBMIT=1`, `SCORE_WAIT_MIN=5`), all at once;
@@ -174,24 +174,36 @@ Each run writes `outputs/grid_small/<run id>/{starter_grid_small.ipynb, result.j
 submission.zip}`; logs go to `logs/t04-*.log`. `uv run python jobs/task04/choose.py` prints the §6
 sweep table.
 
-### 3.1 Time plan (start ≈ 01:00; submission in by 09:50, hard limit 10:00)
+### 3.1 Time plan (start ≈ 01:00; submission in by 08:50, hard limit 09:00)
 
 | Until | Step |
 |---|---|
 | 02:15 | Step 0, `grid_small.py`, notebook, unit checks 1–7, W&B check (a 200-step run shows up in W&B), commit |
 | +40 min after start | **Sweep: all five runs in parallel**, one GPU job each (20,000 steps ≈ 27 min + export, ONNX E, upload). Each uploads its submission |
 | right after | **The sweep chooses the model:** the config with the lowest S_MB (fp32 or fp16, whichever is lower) |
-| 09:00 | **Long run of the chosen config (§3.2)**, its own GPU job (`jobs/task04/long.sbatch`): it trains as long as possible and stops at `TRAIN_DEADLINE=2026-12-08T09:00`. The weights it keeps are its best-E snapshot at that point |
-| 09:15 | The long-run job exports, scores (ONNX E on all points, fp32 and fp16) and uploads its submission itself. All sweep runs are already submitted |
-| 09:50 | Only if the long run's upload failed: a submitting run (top to bottom; it loads the checkpoint by hash, so it doesn't retrain), started by 09:20. 10:00 is a hard limit. Server scores in CLAUDE.md |
+| 08:00 | **Long run of the chosen config (§3.2)**, its own GPU job (`jobs/task04/long.sbatch`): it trains as long as possible and stops at `TRAIN_DEADLINE=2026-12-08T08:00`. The weights it keeps are its best-E snapshot at that point |
+| 08:15 | The long-run job exports, scores (ONNX E on all points, fp32 and fp16) and uploads its submission itself. All sweep runs are already submitted |
+| 08:50 | Only if the long run's upload failed: a submitting run (top to bottom; it loads the checkpoint by hash, so it doesn't retrain), started by 08:20. 09:00 is a hard limit. Server scores in CLAUDE.md |
 
 If a step runs late, drop the later optional work, not the submission. If the long run crashes,
 submit the best sweep run.
 
 ### 3.2 The long run
 
+**Deadline moved (04:25):** the submission deadline is 09:00, not 10:00. The long run already
+running (`t20f2-long`, job 29551979, started 01:41 with `TRAIN_DEADLINE=09:00` in its schedule)
+can't change its schedule, so:
+
+- its SLURM time limit is cut so it ends at 07:59, with replay on from ≈ 05:20 and its best-E
+  snapshot saved at every improvement. A dependent job (`RESUBMIT=t20f2-long`) then loads that
+  snapshot, scores it and uploads it (≈ 08:10), without retraining;
+- a second long run, `t20f2-long-b` (`RUN_TAG=-b`, `TRAIN_DEADLINE=08:00`, started ≈ 04:30), trains
+  with a schedule that ends at 08:00 and uploads itself (≈ 08:10).
+
+Both are on the server by 08:50; the lower server S is the result.
+
 - **One run, the config the sweep chose.** It is not given a step count. It trains until the
-  deadline `TRAIN_DEADLINE=2026-12-08T09:00`, and the version at that point is the one we use.
+  deadline `TRAIN_DEADLINE=2026-12-08T08:00`, and the version at that point is the one we use.
 - **The learning-rate schedule runs over wall-clock time**, not steps: warmup, then cosine from lr
   to lr/50 over the time from the start to the deadline (progress = elapsed / total time). The LR
   has therefore reached its low end when the deadline stops the run, as it would at the end of a
@@ -220,9 +232,9 @@ force one). So the submission still comes from one top-to-bottom run.
 
 ## 5. Submit
 
-Start the submitting run by 09:20 at the latest; the upload must be done by 09:50 (hard limit 10:00, §3.1). Every sweep run uploads its own submission at the end of its notebook run
+Start the submitting run by 08:20 at the latest; the upload must be done by 08:50 (hard limit 09:00, §3.1). Every sweep run uploads its own submission at the end of its notebook run
 (`SUBMIT=1`, name `starter-grid-small-<run id>`). The long run uploads at its end too
-(`starter-grid-small-<run id>-long`), around 09:10.
+(`starter-grid-small-<run id>-long`), around 08:10.
 
 **If an upload fails at the end of a run** (the model is trained and saved, only the submission
 failed): `jobs/task04/resubmit.sh <run id>` (e.g. `t18f2-long`). It runs the notebook top to bottom

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Launch Task 04: five sweep runs in parallel (one A40 each, each uploads its submission), then the
 # long run of the sweep's best config, which trains until DEADLINE and uploads at the end.
-# Usage: jobs/task04/launch.sh [DEADLINE]   (default 2026-12-08T09:00)
+# Usage: jobs/task04/launch.sh [DEADLINE]   (default 2026-12-08T08:00)
 set -euo pipefail
 cd /home/msjoberg_ext/neuralearthfields-team6
-DEADLINE="${1:-2026-12-08T09:00}"
+DEADLINE="${1:-2026-12-08T08:00}"
 if [ -n "$(git status --porcelain -- starter_grid_small.ipynb grid_small.py jobs/task04)" ]; then
     echo "commit starter_grid_small.ipynb, grid_small.py and jobs/task04 first (CLAUDE.md)"; exit 1
 fi

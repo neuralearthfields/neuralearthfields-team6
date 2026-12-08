@@ -22,7 +22,7 @@ NB_OUT=starter_grid_small.ipynb
 if [ -n "${RESUBMIT:-}" ]; then  # no training: the notebook loads the run's checkpoint and uploads
     RUN_ID="$RESUBMIT"; NB_OUT="starter_grid_small_resubmit_$(date +%H%M).ipynb"
 else
-    RUN_ID="t${GRID_LOG2_TABLE}f${GRID_FEATURES}$([ "${GRID_LONG:-0}" = 1 ] && echo -long || true)"
+    RUN_ID="t${GRID_LOG2_TABLE}f${GRID_FEATURES}$([ "${GRID_LONG:-0}" = 1 ] && echo -long || true)${RUN_TAG:-}"
 fi
 mkdir -p "outputs/grid_small/$RUN_ID"
 echo "run $RUN_ID: deadline ${TRAIN_DEADLINE:-none}, submit ${SUBMIT:-0}"
