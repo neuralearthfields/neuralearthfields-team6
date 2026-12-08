@@ -17,6 +17,7 @@ dependencies = [
     "huggingface-hub>=2.5.0",
     "requests>=2.34.2",
     "wandb>=0.31.3",
+    "scipy>=1.18.1",
 ]
 
 [dependency-groups]
